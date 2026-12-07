@@ -413,6 +413,17 @@ with tab_inc:
             g_prim = c2.checkbox("Los primeros en llegar a la cuota en cada departamento",
                                  cfg0["gana_primeros_depto"])
             n_prim = c2.number_input("¿Cuántos primeros por departamento?", 1, 50, int(cfg0["primeros_n"]))
+            c1, c2, c3 = st.columns([2, 1, 1])
+            g_top = c1.checkbox("Los que MÁS venden (ranking por ventas; si es cuota diaria, cada día)",
+                                bool(cfg0.get("gana_top")),
+                                help="Gana quien tiene más ventas de los productos del incentivo. "
+                                     "Empate: gana quien hizo antes su última venta. La cuota funciona como "
+                                     "mínimo para entrar al ranking (déjala en 1 si no hay mínimo).")
+            top_n = c2.number_input("¿Cuántos ganadores?", 1, 500, int(cfg0.get("top_n") or 2))
+            top_por = c3.selectbox("Ranking", ["general", "departamento"],
+                                   index=0 if cfg0.get("top_por", "general") == "general" else 1,
+                                   format_func=lambda x: "General (toda la empresa)" if x == "general"
+                                   else "Por departamento")
             cupos = st.number_input("Cupos: máximo de ganadores por rol, los primeros en llegar a la cuota "
                                     "(0 = sin límite; si es cuota diaria, cupos por día)",
                                     0, 10000, int(cfg0.get("cupos") or 0))
@@ -455,7 +466,7 @@ with tab_inc:
                     errores.append("La lista de participantes trae niveles que no están en la tabla: "
                                    + ", ".join(raros) + ". Usa el mismo nombre (ej. Nivel 3) o solo el número.")
 
-            if modo == "cuota" and not (g_todos or g_prim):
+            if modo == "cuota" and not (g_todos or g_prim or g_top):
                 errores.append("Marca al menos una forma de ganar.")
             if errores:
                 for e in errores:
@@ -468,7 +479,8 @@ with tab_inc:
                            recargas_vendedor={k: v for k, v in rec_v.items() if k in elegidos},
                            recargas_lider={k: v for k, v in rec_l.items() if k in elegidos},
                            participa_vendedor=p_vend, participa_lider=p_lid,
-                           gana_todos_cumplen=g_todos, gana_primeros_depto=g_prim, primeros_n=int(n_prim), cupos=int(cupos),
+                           gana_todos_cumplen=g_todos, gana_primeros_depto=g_prim, primeros_n=int(n_prim),
+                           gana_top=g_top, top_n=int(top_n), top_por=top_por, cupos=int(cupos),
                            modo=modo, niveles=niveles_sel, nivel_base=n_base,
                            nivel_req="" if n_req.startswith("(") else n_req,
                            premio_vendedor=premio_v, premio_lider=premio_l,
@@ -518,6 +530,9 @@ def describir(cfg: dict) -> str:
         gana.append("todos los que cumplen")
     if cfg["gana_primeros_depto"]:
         gana.append(f"primeros {cfg['primeros_n']} por depto")
+    if cfg.get("gana_top"):
+        gana.append(f"top {cfg['top_n']} en ventas" + (" por depto" if cfg.get("top_por") == "departamento" else "")
+                    + (" por día" if cfg["evaluacion"] == "diaria" else ""))
     if cfg.get("cupos"):
         gana.append(f"máximo {cfg['cupos']} cupos")
     partes.append("🏆 " + " + ".join(gana))
@@ -597,6 +612,7 @@ with tab_res:
                                                                   format="DD/MM/YYYY HH:mm:ss"),
                     "PUESTO_DEPTO": st.column_config.NumberColumn("Puesto depto"),
                     "PUESTO_GENERAL": st.column_config.NumberColumn("Puesto general"),
+                    "RANKING_VENTAS": st.column_config.NumberColumn("Ranking ventas"),
                     "PAGO": st.column_config.NumberColumn("Pago (S/)", format="%.2f"),
                     "NIVEL_ASIGNADO": st.column_config.TextColumn("Nivel asignado"),
                     "NIVEL": st.column_config.TextColumn("Nivel alcanzado"),

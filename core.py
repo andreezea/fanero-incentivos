@@ -393,6 +393,9 @@ CONFIG_DEFECTO = {
     "gana_todos_cumplen": True,
     "gana_primeros_depto": False,
     "primeros_n": 1,
+    "gana_top": False,             # los N con MÁS ventas (por día si es cuota diaria)
+    "top_n": 2,
+    "top_por": "general",          # "general" o "departamento"
     "cupos": 0,                    # 0 = sin límite; si no, solo los primeros N ganadores en llegar
     "modo": "cuota",               # "cuota" (cumple/no cumple, premio fijo) o "niveles"
     "nivel_base": "PREPAGO",       # producto cuyos rangos y precio por unidad definen el nivel
@@ -458,6 +461,7 @@ def completar_config(cfg: dict) -> dict:
         cuotas[base] = q
         cfg["cuotas_vendedor"], cfg["cuotas_lider"] = dict(cuotas), dict(cuotas)
         cfg["gana_todos_cumplen"], cfg["gana_primeros_depto"], cfg["cupos"] = True, False, 0
+        cfg["gana_top"] = False
     else:
         cfg["modo"] = "cuota"
     for clave in ("cuotas_vendedor", "cuotas_lider"):
@@ -605,6 +609,9 @@ def _matriz_rol(d: pd.DataFrame, universo: pd.DataFrame, rol: str, cfg: dict) ->
         llega = (dp[dp["_N"] == dp[f"Q_{p}"]][claves + ["FECHA_HORA"]]
                  .rename(columns={"FECHA_HORA": f"T_{p}"}))
         m = m.merge(llega, on=claves, how="left")
+        # hora de su última venta contada (desempate del ranking: quien llegó antes a ese total)
+        ultima = dp.groupby(claves)["FECHA_HORA"].max().rename(f"U_{p}").reset_index()
+        m = m.merge(ultima, on=claves, how="left")
 
     # Recargadas (Consolidado, columna T). No tiene hora: cuenta todo el día.
     rec_general = cfg["recargas_vendedor"] if rol == "Vendedor" else cfg["recargas_lider"]
@@ -671,9 +678,23 @@ def _matriz_rol(d: pd.DataFrame, universo: pd.DataFrame, rol: str, cfg: dict) ->
                             else llegada["HORA_CUOTA"]).rank(method="first").reindex(m.index))
     gana_todos = elegible & bool(cfg.get("gana_todos_cumplen"))
     gana_primero = m["PUESTO_DEPTO"].le(int(cfg.get("primeros_n", 1))) & bool(cfg.get("gana_primeros_depto"))
-    m["GANA"] = gana_todos | gana_primero
-    m["MOTIVO"] = [" + ".join(r for r, ok in (("Cumplió cuota", t), ("Primero(s) del departamento", p)) if ok)
-                   for t, p in zip(gana_todos, gana_primero)]
+
+    # Ranking por ventas: más ventas primero; empate -> quien hizo su última venta antes
+    m["_ULTIMA"] = m[[f"U_{p}" for p in prods]].max(axis=1)
+    grupo_top = (["DEPARTAMENTO"] if cfg.get("top_por") == "departamento" else []) + (["DIA"] if diaria else [])
+    cand = m[elegible].sort_values(["TOTAL_VENTAS", "_ULTIMA"], ascending=[False, True], na_position="last")
+    rank_top = (cand.groupby(grupo_top).cumcount() + 1) if grupo_top else pd.Series(range(1, len(cand) + 1),
+                                                                                     index=cand.index)
+    m["RANKING_VENTAS"] = rank_top.reindex(m.index)
+    gana_top = m["RANKING_VENTAS"].le(int(cfg.get("top_n") or 0)) & bool(cfg.get("gana_top"))
+    texto_top = (f"Top {int(cfg.get('top_n') or 0)} en ventas"
+                 + (" del departamento" if cfg.get("top_por") == "departamento" else "")
+                 + (" del día" if diaria else ""))
+
+    m["GANA"] = gana_todos | gana_primero | gana_top
+    m["MOTIVO"] = [" + ".join(r for r, ok in (("Cumplió cuota", t), ("Primero(s) del departamento", p),
+                                              (texto_top, k)) if ok)
+                   for t, p, k in zip(gana_todos, gana_primero, gana_top)]
     excl = m["CUMPLE"] & (m["_EXCL"] != "")
     m.loc[excl, "MOTIVO"] = "Cumplió, pero no gana: " + m.loc[excl, "_EXCL"]
     cupos = int(cfg.get("cupos") or 0)
@@ -732,17 +753,25 @@ def calcular(df: pd.DataFrame, cfg: dict, recargas: pd.DataFrame | None = None) 
             renombre[f"R_{p}"] = f"{p} RECARGADAS"
             renombre[f"RQ_{p}"] = f"{p} MIN RECARGADAS"
             cols += [f"R_{p}", f"RQ_{p}"]
+    if cfg.get("gana_top"):
+        cols += ["RANKING_VENTAS"]
     cols += ["TOTAL_VENTAS", "AVANCE_%", "FALTAN", "CUMPLE", "HORA_CUOTA", "PUESTO_GENERAL", "PUESTO_DEPTO",
              "GANA", "MOTIVO", "PREMIO"]
     m = m[cols].rename(columns=renombre)
     m["PUESTO_DEPTO"] = m["PUESTO_DEPTO"].astype("Int64")
     m["PUESTO_GENERAL"] = m["PUESTO_GENERAL"].astype("Int64")
+    if "RANKING_VENTAS" in m:
+        m["RANKING_VENTAS"] = m["RANKING_VENTAS"].astype("Int64")
     m["CUMPLE"] = m["CUMPLE"].map({True: "Sí", False: "No"})
     m["GANA"] = m["GANA"].map({True: "Sí", False: "No"})
     orden = ["ROL"] + (["DIA"] if diaria else [])
     if cfg["modo"] == "niveles":
         m = aplicar_niveles(m, cfg)
         m = m.sort_values(orden + ["PAGO", "TOTAL_VENTAS"], ascending=[True] * len(orden) + [False, False])
+        return m.reset_index(drop=True)
+    if cfg.get("gana_top"):
+        m = m.sort_values(orden + ["GANA", "RANKING_VENTAS", "TOTAL_VENTAS"],
+                          ascending=[True] * len(orden) + [False, True, False], na_position="last")
         return m.reset_index(drop=True)
     m = m.sort_values(orden + ["GANA", "PUESTO_GENERAL", "AVANCE_%"],
                       ascending=[True] * len(orden) + [False, True, False], na_position="last")
