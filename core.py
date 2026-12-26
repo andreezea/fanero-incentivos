@@ -401,6 +401,7 @@ CONFIG_DEFECTO = {
     "nivel_base": "PREPAGO",       # producto cuyos rangos y precio por unidad definen el nivel
     "nivel_req": "OSS",            # producto que se exige como mínimo en algunos niveles
     "niveles": [],                 # [{"nivel", "min", "max", "req_min", "precio"}]
+    "pagar_nivel_asignado": False, # True: cada participante cobra SIEMPRE su nivel asignado (si llega a su cuota)
     "premio_vendedor": "",
     "premio_lider": "",
     "participantes": [],           # lista por incentivo; vacía = todos los del Fanero
@@ -789,15 +790,28 @@ def aplicar_niveles(m: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     rango = {clave_nivel(n["nivel"]): i for i, n in enumerate(cfg["niveles"])}
     asignados = m["NIVEL_ASIGNADO"].fillna("") if "NIVEL_ASIGNADO" in m else pd.Series("", index=m.index)
     nivel, pago, precio, unidades, motivo = [], [], [], [], []
+    pagar_asignado = bool(cfg.get("pagar_nivel_asignado"))
     for b, r, ok, asig in zip(vb, vr, otros_ok, asignados):
         elegido = None
-        if ok:
-            for n in cfg["niveles"]:
-                if b >= n["min"] and r >= n["req_min"]:
-                    elegido = n if (elegido is None or (n["min"], n["req_min"], n["precio"]) >=
-                                    (elegido["min"], elegido["req_min"], elegido["precio"])) else elegido
         piso = rango.get(clave_nivel(asig)) if asig else None
-        if elegido and piso is not None and rango[clave_nivel(elegido["nivel"])] < piso:
+        if pagar_asignado and piso is not None:
+            # Cada participante tiene su cuota = su nivel asignado: si no llega, no cobra;
+            # si llega (o se pasa), cobra SIEMPRE su nivel (con el tope de ese nivel).
+            n_asig = cfg["niveles"][piso]
+            if ok and b >= n_asig["min"] and r >= n_asig["req_min"]:
+                elegido = n_asig
+            else:
+                motivo.append(f"No llega a su cuota ({n_asig['nivel']}: mín. {n_asig['min']} {base}"
+                              + (f" + {n_asig['req_min']} {req}" if req and n_asig["req_min"] else "") + ")")
+        else:
+            if ok:
+                for n in cfg["niveles"]:
+                    if b >= n["min"] and r >= n["req_min"]:
+                        elegido = n if (elegido is None or (n["min"], n["req_min"], n["precio"]) >=
+                                        (elegido["min"], elegido["req_min"], elegido["precio"])) else elegido
+        if pagar_asignado and piso is not None:
+            pass
+        elif elegido and piso is not None and rango[clave_nivel(elegido["nivel"])] < piso:
             n_asig = cfg["niveles"][piso]
             motivo.append(f"No llega a su nivel asignado ({n_asig['nivel']}: mín. {n_asig['min']} {base}"
                           + (f" + {n_asig['req_min']} {req}" if req and n_asig["req_min"] else "")
@@ -814,7 +828,9 @@ def aplicar_niveles(m: pd.DataFrame, cfg: dict) -> pd.DataFrame:
             u = min(b, elegido["max"])
             nivel.append(elegido["nivel"]); unidades.append(u); precio.append(elegido["precio"])
             pago.append(round(u * elegido["precio"], 2))
-            motivo.append(f"{elegido['nivel']}: {u} × S/ {elegido['precio']:g}")
+            motivo.append(f"{elegido['nivel']}: {u} × S/ {elegido['precio']:g}"
+                          + (f" (vendió {b}; tope del nivel {elegido['max']})"
+                             if pagar_asignado and b > elegido["max"] else ""))
         else:
             nivel.append(""); unidades.append(0); precio.append(0.0); pago.append(0.0)
     pos = list(m.columns).index("CUMPLE")
