@@ -406,6 +406,12 @@ with tab_inc:
                     "precio": st.column_config.NumberColumn("Precio por unidad (S/)", min_value=0.0,
                                                             step=0.1, format="%.2f"),
                 })
+            pagar_asig = st.checkbox(
+                "Cada participante cobra SIEMPRE su nivel asignado (columna NIVEL de la lista): si no llega "
+                "a su cuota no cobra; si la supera, cobra su nivel, no el superior que alcance",
+                bool(cfg0.get("pagar_nivel_asignado")),
+                help="Solo para el modo por niveles y con lista de participantes que traiga NIVEL. "
+                     "Pago = ventas del producto base (hasta el máximo de su nivel) × precio de su nivel.")
 
             st.markdown("**Quiénes ganan** (modo cuota; puedes marcar ambas)")
             c1, c2 = st.columns(2)
@@ -466,6 +472,9 @@ with tab_inc:
                     errores.append("La lista de participantes trae niveles que no están en la tabla: "
                                    + ", ".join(raros) + ". Usa el mismo nombre (ej. Nivel 3) o solo el número.")
 
+            if modo == "niveles" and pagar_asig and not any(p.get("NIVEL") for p in participantes):
+                errores.append("Marcaste que cada participante cobra su nivel asignado, pero la lista de "
+                               "participantes no trae la columna NIVEL (o no hay lista).")
             if modo == "cuota" and not (g_todos or g_prim or g_top):
                 errores.append("Marca al menos una forma de ganar.")
             if errores:
@@ -482,6 +491,7 @@ with tab_inc:
                            gana_todos_cumplen=g_todos, gana_primeros_depto=g_prim, primeros_n=int(n_prim),
                            gana_top=g_top, top_n=int(top_n), top_por=top_por, cupos=int(cupos),
                            modo=modo, niveles=niveles_sel, nivel_base=n_base,
+                           pagar_nivel_asignado=bool(pagar_asig and modo == "niveles"),
                            nivel_req="" if n_req.startswith("(") else n_req,
                            premio_vendedor=premio_v, premio_lider=premio_l,
                            participantes=participantes)
